@@ -198,19 +198,50 @@ def exportFlat(outdir) {
     if (!workflow.success) {
         return
     }
-    // Resolve outdir the way publishDir does: a relative outdir is relative to the
-    // launch directory, not the JVM's working directory. On CAVATICA, Nextflow runs
-    // inside a long-lived service whose working directory is not the launch
-    // directory, so Paths.get(outdir).toAbsolutePath() pointed at the wrong place.
-    def outStr = outdir.toString()
-    def root   = (outStr.contains('://') || outStr.startsWith('/'))
-        ? file(outStr)
-        : workflow.launchDir.resolve(outStr)
-    root = root.normalize()
-    if (!java.nio.file.Files.isDirectory(root)) {
-        log.warn "Export skipped: ${root} is not a directory"
+    // Where published files actually are depends on the platform. On CAVATICA a
+    // relative outdir is published to <workDir>/../publish/<outdir> on the platform's
+    // own file system, and only files there are collected; locally it is
+    // <launchDir>/<outdir>. Every candidate is searched, and the export goes into the
+    // one holding the most published files.
+    def outStr   = outdir.toString()
+    def relative = !outStr.contains('://') && !outStr.startsWith('/')
+    def candidates = []
+    if (relative) {
+        candidates << workflow.workDir.parent.resolve('publish').resolve(outStr)
+    }
+    candidates << nextflow.file.FileHelper.toCanonicalPath(outStr)
+    if (relative) {
+        candidates << workflow.launchDir.resolve(outStr)
+    }
+    def report = []
+    def counts = [:]   // existing candidate -> [path -> file]
+    candidates.collect { c -> c.normalize() }.unique { c -> c.toUri().toString() }.each { c ->
+        if (!java.nio.file.Files.isDirectory(c)) {
+            report << "candidate ${c.toUri()}: not a directory"
+            return
+        }
+        def found = [:]
+        try {
+            java.nio.file.Files.walk(c).withCloseable { stream ->
+                stream.filter { p -> java.nio.file.Files.isRegularFile(p) }.forEach { p ->
+                    def rel = c.relativize(p).toString()
+                    if (!rel.startsWith('export/')) {
+                        found[rel] = p
+                    }
+                }
+            }
+        } catch (Exception e) {
+            report << "candidate ${c.toUri()}: listing failed: ${e}"
+        }
+        report << "candidate ${c.toUri()}: ${found.size()} files"
+        counts[c] = found
+    }
+    if (counts.isEmpty() || counts.values().every { m -> m.isEmpty() }) {
+        log.warn "Export skipped: no published files found.\n${report.join('\n')}"
         return
     }
+    def root = counts.max { e -> e.value.size() }.key
+    report << "export root: ${root.toUri()}"
     def prefix = root.fileName.toString()
     // Match globs against relative path strings with the default file system, so
     // matching also works when outdir is on a non-default file system.
@@ -221,7 +252,7 @@ def exportFlat(outdir) {
         ['alignment/star/sorted/*.sorted.cram',                 ''],
         ['alignment/star/sorted/*.sorted.cram.crai',            ''],
         // The genome FASTA (~3 GB) is not exported: its checksum is, and the run's params
-        // JSON records which FASTA was used. CRAMs also carry each sequence's MD5 (M5 tag),
+        // JSON (pipeline_info/, not exported) records which FASTA was used. CRAMs also carry each sequence's MD5 (M5 tag),
         // so the standard reference decodes them.
         ['genome/cram_reference/genome.reference.sha256',       'cram_reference_'],
         // The transcriptome FASTA is built from the run's GTF, so it is exported in full.
@@ -238,13 +269,12 @@ def exportFlat(outdir) {
         ['translational_efficiency/orf_level/*.tsv',            'te_orf_'],
         ['translational_efficiency/*/*.{tsv,rds}',              'te_'],
         ['transcript_assembly/stringtie/stringtie_merge*.gtf',  ''],
-        ['pipeline_info/nf_core_riboseq_software_mqc_versions.yml', ''],
-        ['pipeline_info/params_*.json',                         ''],
     ]
-    def files = []
-    java.nio.file.Files.walk(root).withCloseable { stream ->
-        stream.filter { p -> java.nio.file.Files.isRegularFile(p) }.forEach { p -> files << root.relativize(p) }
-    }
+    // relative path -> source file; files under the export root win over other copies
+    def sources = [:]
+    counts.each { c, found -> if (c != root) { sources.putAll(found) } }
+    sources.putAll(counts[root])
+    def files  = sources.keySet().collect { s -> fs.getPath(s) }
     def export = root.resolve('export')
     java.nio.file.Files.createDirectories(export)
     def seen = [:]
@@ -264,19 +294,32 @@ def exportFlat(outdir) {
                 return
             }
             seen[name] = rel
-            def src = root.resolve(rel)
+            def src = sources[rel.toString()]
             def dst = export.resolve(name)
-            try {
-                java.nio.file.Files.createLink(dst, src)
-            } catch (UnsupportedOperationException | java.io.IOException | SecurityException _e) {
-                java.nio.file.Files.copy(src, dst)
+            // Hard links only work within one local file system; anything else
+            // (e.g. CAVATICA's publish storage) goes through Nextflow's own copy.
+            def local = java.nio.file.FileSystems.getDefault()
+            def linked = false
+            if (src.fileSystem == local && dst.fileSystem == local) {
+                try {
+                    java.nio.file.Files.createLink(dst, src)
+                    linked = true
+                } catch (UnsupportedOperationException | java.io.IOException | SecurityException _e) {
+                    linked = false
+                }
+            }
+            if (!linked) {
+                nextflow.file.FileHelper.copyPath(src, dst)
             }
         }
     }
     if (seen.isEmpty()) {
         log.warn "Export found no files to export under ${root}"
     }
-    log.info "Exported ${seen.size()} files to ${export}"
+    report << "exported ${seen.size()} files to ${export.toUri()}"
+    // Written into the export folder itself, so it is collected with the results and
+    // shows where the export looked without needing the Nextflow log.
+    log.info "Exported ${seen.size()} files to ${export}\n${report.join('\n')}"
 }
 
 //

@@ -42,8 +42,6 @@ Each run is one task for the whole cohort. Set `output_basename` (`--outdir`) to
 | `translational_efficiency/<method>/*.{tsv,rds}`           | `te_<method>_…`                                                 | Gene-level TE results with gene symbols                                                  |
 | `translational_efficiency/orf_level/**`                   | `te_orf_…`                                                      | ORF-level TE results and combined counts                                                 |
 | `transcript_assembly/stringtie/stringtie_merge*.gtf`      | `stringtie_merge*.gtf`                                          | Merged transcript models that the ORF catalogue refers to                                |
-| `pipeline_info/nf_core_riboseq_software_mqc_versions.yml` | same name                                                       | Software versions used                                                                   |
-| `pipeline_info/params_<timestamp>.json`                   | same name                                                       | All run parameters, to reproduce the run                                                 |
 
 RDS files are exported only for genuine R objects (SummarizedExperiment, DESeqDataSet, Anota2seq, DOTSeq). Each has TSV tables beside it for readers who don't use R.
 
@@ -52,7 +50,7 @@ RDS files are exported only for genuine R objects (SummarizedExperiment, DESeqDa
 All saved alignments are CRAM (`alignment_output_format = 'cram'`). BAMs exist only temporarily inside a run.
 
 - Genome and transcriptome alignments are both saved as CRAM, so P-site and quantification steps can be re-run without realigning.
-- A CRAM can only be read with the reference it was made with. The transcriptome FASTA is built from the run's GTF, so it is exported with every run. The genome FASTA is the standard reference given as `--fasta`: only its checksum is exported, and the run's params JSON records which FASTA was used.
+- A CRAM can only be read with the reference it was made with. The transcriptome FASTA is built from the run's GTF, so it is exported with every run. The genome FASTA is the standard reference given as `--fasta`: only its checksum is exported, and the run's params JSON in `pipeline_info/` (not exported) records which FASTA was used.
 
 ## Not saved
 
