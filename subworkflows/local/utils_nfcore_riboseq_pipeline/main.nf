@@ -198,12 +198,22 @@ def exportFlat(outdir) {
     if (!workflow.success) {
         return
     }
-    def root = java.nio.file.Paths.get(outdir.toString()).toAbsolutePath().normalize()
+    // Resolve outdir the way publishDir does: a relative outdir is relative to the
+    // launch directory, not the JVM's working directory. On CAVATICA, Nextflow runs
+    // inside a long-lived service whose working directory is not the launch
+    // directory, so Paths.get(outdir).toAbsolutePath() pointed at the wrong place.
+    def outStr = outdir.toString()
+    def root   = (outStr.contains('://') || outStr.startsWith('/'))
+        ? file(outStr)
+        : workflow.launchDir.resolve(outStr)
+    root = root.normalize()
     if (!java.nio.file.Files.isDirectory(root)) {
-        log.warn "Export skipped: ${outdir} is not a local directory"
+        log.warn "Export skipped: ${root} is not a directory"
         return
     }
     def prefix = root.fileName.toString()
+    // Match globs against relative path strings with the default file system, so
+    // matching also works when outdir is on a non-default file system.
     def fs     = java.nio.file.FileSystems.getDefault()
     // [glob relative to outdir, tag added after the prefix]. ORF-level TE rules come
     // before the gene-level one, which would otherwise also match orf_level/*.tsv.
@@ -243,7 +253,7 @@ def exportFlat(outdir) {
         def pattern = rule[0]
         def tag     = rule[1]
         def matcher = fs.getPathMatcher("glob:${pattern}")
-        files.findAll { p -> matcher.matches(p) && !done.contains(p) }.each { rel ->
+        files.findAll { p -> matcher.matches(fs.getPath(p.toString())) && !done.contains(p) }.each { rel ->
             done << rel
             // TE files get their method folder in the name, e.g. te_anota2seq_, te_orf_dotseq_
             def depth  = tag == 'te_' ? 3 : 4
@@ -258,10 +268,13 @@ def exportFlat(outdir) {
             def dst = export.resolve(name)
             try {
                 java.nio.file.Files.createLink(dst, src)
-            } catch (UnsupportedOperationException | java.io.IOException _e) {
+            } catch (UnsupportedOperationException | java.io.IOException | SecurityException _e) {
                 java.nio.file.Files.copy(src, dst)
             }
         }
+    }
+    if (seen.isEmpty()) {
+        log.warn "Export found no files to export under ${root}"
     }
     log.info "Exported ${seen.size()} files to ${export}"
 }
