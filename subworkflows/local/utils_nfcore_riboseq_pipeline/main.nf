@@ -435,8 +435,29 @@ def validateInputSamplesheet(input, default_with_umi) {
         error("Please check input samplesheet -> Multiple runs of a sample must have the same with_umi value: ${metas[0].id}")
     }
 
-    def clean_meta = metas[0].findAll { key, _value -> key != 'with_umi' }
+    // Trimming runs once per sample after runs are merged, so all runs need the same trim_args
+    def trim_args = metas.collect { meta -> resolveTrimArgs(meta) }.unique()
+    if (trim_args.size() != 1) {
+        error("Please check input samplesheet -> Multiple runs of a sample must have the same trim_args value: ${metas[0].id}")
+    }
+
+    // An empty trim_args is dropped rather than kept as an empty value, so samples
+    // without it keep the same meta (and cached tasks) as before the column existed.
+    def clean_meta = metas[0].findAll { key, _value -> !(key in ['with_umi', 'trim_args']) }
+    if (trim_args[0]) {
+        clean_meta.trim_args = trim_args[0]
+    }
     return [ clean_meta, fastqs ]
+}
+
+// Per-sample extra Trim Galore! arguments from the samplesheet; null when not set
+def resolveTrimArgs(meta) {
+    def value = meta.trim_args
+    if (value instanceof List) {
+        value = value ? value[0] : null
+    }
+    value = value?.toString()?.trim()
+    return value ?: null
 }
 
 def resolveSampleUmi(meta, default_with_umi) {

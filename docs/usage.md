@@ -106,6 +106,7 @@ SRX11780890,SRX11780890_SRR15480793_chr20_1.fastq.gz,,auto,riboseq,Ribo-seq_P400
 | `type`         | Type of sample. Must be one of `riboseq`, `rnaseq` or `tiseq`                                                                                                                          |
 | `with_umi`     | (Optional) Whether the sample contains UMIs. Must be `true` or `false`. Overrides the global `--with_umi` setting for this sample.                                                     |
 | `trim_length`  | (Optional) Target read length for read length equalisation. See [Read length equalisation](#read-length-equalisation).                                                                 |
+| `trim_args`    | (Optional) Extra Trim Galore! arguments for this sample only, added after the pipeline defaults and `--extra_trimgalore_args`. For example, `--adapter 'A{10}' --stringency 10 --poly_a` for poly-A-tailed Ribo-seq libraries, or `--adapter CTGTAGGCACCATCAAT` for a small-RNA linker. Must be the same for every run of a sample. Ignored with `--trimmer fastp`. |
 
 An [example samplesheet](../assets/samplesheet.csv) has been provided with the pipeline.
 
