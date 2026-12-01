@@ -56,6 +56,7 @@ include { STAR_GENOMEGENERATE as STAR_GENOMEGENERATE_FULL_HYBRID } from '../../m
 include { FASTQ_ALIGN_STAR as FASTQ_ALIGN_STAR_FULL_HYBRID     } from '../../subworkflows/nf-core/fastq_align_star'
 include { BAM_DEDUP_UMI as BAM_DEDUP_UMI_HYBRID_RNA            } from '../../subworkflows/nf-core/bam_dedup_umi'
 include { RIBOWALTZ                                            } from '../../modules/nf-core/ribowaltz/main'
+include { SAMTOOLS_VIEW as SAMTOOLS_VIEW_RIBOWALTZ_PRIMARY     } from '../../modules/nf-core/samtools/view'
 include { PLASTID_METAGENE_GENERATE                            } from '../../modules/nf-core/plastid/metagene_generate/main'
 include { PLASTID_PSITE                                        } from '../../modules/nf-core/plastid/psite/main'
 include { PLASTID_MAKE_WIGGLE                                  } from '../../modules/nf-core/plastid/make_wiggle/main'
@@ -600,8 +601,23 @@ workflow RIBOSEQ {
         .set { ch_transcriptome_bam_by_type }
 
     if (!params.skip_ribowaltz) {
+        // STAR's transcriptome BAM keeps every alignment of a multimapping read.
+        // riboWaltz would count each as a separate read and load them all into
+        // memory, so by default it only gets primary alignments.
+        ch_ribowaltz_bam = ch_transcriptome_bam_by_type.riboseq
+        if (params.ribowaltz_primary_only) {
+            SAMTOOLS_VIEW_RIBOWALTZ_PRIMARY(
+                ch_transcriptome_bam_by_type.riboseq.map { meta, bam -> [ meta, bam, [] ] },
+                [[], [], []],  // No reference fasta/fai
+                [[], []],      // No qname file
+                [[], []],      // No region BED
+                []             // No index
+            )
+            ch_ribowaltz_bam = SAMTOOLS_VIEW_RIBOWALTZ_PRIMARY.out.bam
+        }
+
         RIBOWALTZ(
-            ch_transcriptome_bam_by_type.riboseq,
+            ch_ribowaltz_bam,
             ch_gtf.map { gtf -> [ [:], gtf ] },
             ch_fasta.map { fasta -> [ [:], fasta ] })
 

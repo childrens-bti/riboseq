@@ -433,6 +433,8 @@ PRICE's CLI banner reports `Price version 1.0.4` while the Bioconda package is `
 
 The pipeline will by default run [riboWaltz](https://github.com/LabTranslationalArchitectomics/riboWaltz) for P-site identification and diagnostics, unless disabled with `--skip_ribowaltz`. Additional arguments can be supplied via `--extra_ribowaltz_args` parameters. An example is: `--extra_ribowaltz_args "--length_range 27:31 --periodicity_threshold 40 --extremity 5end --start_nts 45 --stop_nts 24"`. If not provided, defaults used in the [nf-core module](https://github.com/nf-core/modules/blob/master/modules/nf-core/ribowaltz/templates/ribowaltz.r) are used.
 
+By default riboWaltz is given only primary alignments (`samtools view -F 0x100` on the transcriptome BAM). STAR's transcriptome BAM keeps every alignment of a multimapping read, and riboWaltz would otherwise count each one as a separate read and hold all of them in memory. Set `--ribowaltz_primary_only false` to give it the unfiltered BAM, as upstream nf-core/riboseq does. This option is not exposed on CAVATICA, where a boolean set to false is not passed to Nextflow, so the default always applies there.
+
 In addition, the pipeline runs [plastid](https://plastid.readthedocs.io/en/latest/index.html) to identify P-sites and create bedGraph tracks, unless disabled with `--skip_plastid`.
 
 ## Translational efficiency

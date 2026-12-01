@@ -773,6 +773,12 @@
                     "description": "Skip riboWaltz.",
                     "fa_icon": "fas fa-fast-forward"
                 },
+                "ribowaltz_primary_only": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Give riboWaltz only primary alignments (samtools view -F 0x100), so multimapping reads are counted once and memory use stays bounded.",
+                    "fa_icon": "fas fa-filter"
+                },
                 "skip_plastid": {
                     "type": "boolean",
                     "description": "Skip plastid.",
