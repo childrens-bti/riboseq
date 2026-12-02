@@ -435,24 +435,31 @@ def validateInputSamplesheet(input, default_with_umi) {
         error("Please check input samplesheet -> Multiple runs of a sample must have the same with_umi value: ${metas[0].id}")
     }
 
-    // Trimming runs once per sample after runs are merged, so all runs need the same trim_args
-    def trim_args = metas.collect { meta -> resolveTrimArgs(meta) }.unique()
-    if (trim_args.size() != 1) {
-        error("Please check input samplesheet -> Multiple runs of a sample must have the same trim_args value: ${metas[0].id}")
+    // Trimming and alignment run once per sample after runs are merged, so all runs
+    // need the same trim_args and star_args
+    def sample_args = [:]
+    ['trim_args', 'star_args'].each { key ->
+        def values = metas.collect { meta -> resolveSampleArgs(meta, key) }.unique()
+        if (values.size() != 1) {
+            error("Please check input samplesheet -> Multiple runs of a sample must have the same ${key} value: ${metas[0].id}")
+        }
+        sample_args[key] = values[0]
     }
 
-    // An empty trim_args is dropped rather than kept as an empty value, so samples
+    // An empty value is dropped rather than kept as an empty value, so samples
     // without it keep the same meta (and cached tasks) as before the column existed.
-    def clean_meta = metas[0].findAll { key, _value -> !(key in ['with_umi', 'trim_args']) }
-    if (trim_args[0]) {
-        clean_meta.trim_args = trim_args[0]
+    def clean_meta = metas[0].findAll { key, _value -> !(key in ['with_umi', 'trim_args', 'star_args']) }
+    sample_args.each { key, value ->
+        if (value) {
+            clean_meta[key] = value
+        }
     }
     return [ clean_meta, fastqs ]
 }
 
-// Per-sample extra Trim Galore! arguments from the samplesheet; null when not set
-def resolveTrimArgs(meta) {
-    def value = meta.trim_args
+// Per-sample extra tool arguments from a samplesheet column (trim_args, star_args); null when not set
+def resolveSampleArgs(meta, key) {
+    def value = meta[key]
     if (value instanceof List) {
         value = value ? value[0] : null
     }
