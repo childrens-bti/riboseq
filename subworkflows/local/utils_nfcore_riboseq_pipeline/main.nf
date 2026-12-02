@@ -152,11 +152,16 @@ workflow PIPELINE_COMPLETION {
     main:
     summary_params = paramsSummaryMap(workflow, parameters_schema: "nextflow_schema.json")
     def multiqc_reports = multiqc_report.toList()
+    def flat_export = params.flat_export
 
     //
     // Completion email and summary
     //
     workflow.onComplete {
+        if (flat_export) {
+            exportFlat(outdir)
+        }
+
         if (email || email_on_fail) {
             completionEmail(
                 summary_params,
@@ -182,6 +187,141 @@ workflow PIPELINE_COMPLETION {
     FUNCTIONS
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
+//
+// Link the files analysis uses into <outdir>/export/ (hard links, or copies where
+// linking isn't possible), flat, each named
+// <outdir name>_<tag><file name>. CAVATICA publishes only this folder
+// (sb_nextflow_schema.yaml); see docs/output_policy.md. Runs only on success, and
+// only with --flat_export; the nf-core layout in outdir is left unchanged.
+//
+def exportFlat(outdir) {
+    if (!workflow.success) {
+        return
+    }
+    // Where published files actually are depends on the platform. On CAVATICA a
+    // relative outdir is published to <workDir>/../publish/<outdir> on the platform's
+    // own file system, and only files there are collected; locally it is
+    // <launchDir>/<outdir>. Every candidate is searched, and the export goes into the
+    // one holding the most published files.
+    def outStr   = outdir.toString()
+    def relative = !outStr.contains('://') && !outStr.startsWith('/')
+    def candidates = []
+    if (relative) {
+        candidates << workflow.workDir.parent.resolve('publish').resolve(outStr)
+    }
+    candidates << nextflow.file.FileHelper.toCanonicalPath(outStr)
+    if (relative) {
+        candidates << workflow.launchDir.resolve(outStr)
+    }
+    def report = []
+    def counts = [:]   // existing candidate -> [path -> file]
+    candidates.collect { c -> c.normalize() }.unique { c -> c.toUri().toString() }.each { c ->
+        if (!java.nio.file.Files.isDirectory(c)) {
+            report << "candidate ${c.toUri()}: not a directory"
+            return
+        }
+        def found = [:]
+        try {
+            java.nio.file.Files.walk(c).withCloseable { stream ->
+                stream.filter { p -> java.nio.file.Files.isRegularFile(p) }.forEach { p ->
+                    def rel = c.relativize(p).toString()
+                    if (!rel.startsWith('export/')) {
+                        found[rel] = p
+                    }
+                }
+            }
+        } catch (Exception e) {
+            report << "candidate ${c.toUri()}: listing failed: ${e}"
+        }
+        report << "candidate ${c.toUri()}: ${found.size()} files"
+        counts[c] = found
+    }
+    if (counts.isEmpty() || counts.values().every { m -> m.isEmpty() }) {
+        log.warn "Export skipped: no published files found.\n${report.join('\n')}"
+        return
+    }
+    def root = counts.max { e -> e.value.size() }.key
+    report << "export root: ${root.toUri()}"
+    def prefix = root.fileName.toString()
+    // Match globs against relative path strings with the default file system, so
+    // matching also works when outdir is on a non-default file system.
+    def fs     = java.nio.file.FileSystems.getDefault()
+    // [glob relative to outdir, tag added after the prefix]. ORF-level TE rules come
+    // before the gene-level one, which would otherwise also match orf_level/*.tsv.
+    def rules = [
+        ['alignment/star/sorted/*.sorted.cram',                 ''],
+        ['alignment/star/sorted/*.sorted.cram.crai',            ''],
+        // The genome FASTA (~3 GB) is not exported: its checksum is, and the run's params
+        // JSON (pipeline_info/, not exported) records which FASTA was used. CRAMs also carry each sequence's MD5 (M5 tag),
+        // so the standard reference decodes them.
+        ['genome/cram_reference/genome.reference.sha256',       'cram_reference_'],
+        // The transcriptome FASTA is built from the run's GTF, so it is exported in full.
+        ['genome/cram_reference/transcriptome.*',               'cram_reference_'],
+        ['multiqc/*/multiqc_report.html',                       ''],
+        ['coverage/*.bigWig',                                   ''],
+        ['psites/ribowaltz/ribowaltz_qc/*',                     ''],
+        ['quantification/salmon/salmon.merged.*',               ''],
+        ['quantification/inframe_psite/gene_counts.tsv',        'inframe_psite_'],
+        ['quantification/orf_level/orf_psite_counts.tsv',       ''],
+        ['orf_predictions/catalogue/**',                        ''],
+        ['orf_predictions/ribotish_all/allsamples_*',           'ribotish_'],
+        ['translational_efficiency/orf_level/*/*.{tsv,rds}',    'te_orf_'],
+        ['translational_efficiency/orf_level/*.tsv',            'te_orf_'],
+        ['translational_efficiency/*/*.{tsv,rds}',              'te_'],
+        ['transcript_assembly/stringtie/stringtie_merge*.gtf',  ''],
+    ]
+    // relative path -> source file; files under the export root win over other copies
+    def sources = [:]
+    counts.each { c, found -> if (c != root) { sources.putAll(found) } }
+    sources.putAll(counts[root])
+    def files  = sources.keySet().collect { s -> fs.getPath(s) }
+    def export = root.resolve('export')
+    java.nio.file.Files.createDirectories(export)
+    def seen = [:]
+    def done = [] as Set
+    rules.each { rule ->
+        def pattern = rule[0]
+        def tag     = rule[1]
+        def matcher = fs.getPathMatcher("glob:${pattern}")
+        files.findAll { p -> matcher.matches(fs.getPath(p.toString())) && !done.contains(p) }.each { rel ->
+            done << rel
+            // TE files get their method folder in the name, e.g. te_anota2seq_, te_orf_dotseq_
+            def depth  = tag == 'te_' ? 3 : 4
+            def method = (tag.startsWith('te_') && rel.nameCount == depth) ? "${rel.getName(rel.nameCount - 2)}_" : ''
+            def name   = "${prefix}_${tag}${method}${rel.fileName}"
+            if (seen.containsKey(name)) {
+                log.error "Export name collision: ${rel} and ${seen[name]} both map to ${name}; ${rel} not exported"
+                return
+            }
+            seen[name] = rel
+            def src = sources[rel.toString()]
+            def dst = export.resolve(name)
+            // Hard links only work within one local file system; anything else
+            // (e.g. CAVATICA's publish storage) goes through Nextflow's own copy.
+            def local = java.nio.file.FileSystems.getDefault()
+            def linked = false
+            if (src.fileSystem == local && dst.fileSystem == local) {
+                try {
+                    java.nio.file.Files.createLink(dst, src)
+                    linked = true
+                } catch (UnsupportedOperationException | java.io.IOException | SecurityException _e) {
+                    linked = false
+                }
+            }
+            if (!linked) {
+                nextflow.file.FileHelper.copyPath(src, dst)
+            }
+        }
+    }
+    if (seen.isEmpty()) {
+        log.warn "Export found no files to export under ${root}"
+    }
+    report << "exported ${seen.size()} files to ${export.toUri()}"
+    // Written into the export folder itself, so it is collected with the results and
+    // shows where the export looked without needing the Nextflow log.
+    log.info "Exported ${seen.size()} files to ${export}\n${report.join('\n')}"
+}
+
 //
 // Check and validate pipeline parameters
 //
@@ -295,8 +435,36 @@ def validateInputSamplesheet(input, default_with_umi) {
         error("Please check input samplesheet -> Multiple runs of a sample must have the same with_umi value: ${metas[0].id}")
     }
 
-    def clean_meta = metas[0].findAll { key, _value -> key != 'with_umi' }
+    // Trimming and alignment run once per sample after runs are merged, so all runs
+    // need the same trim_args and star_args
+    def sample_args = [:]
+    ['trim_args', 'star_args'].each { key ->
+        def values = metas.collect { meta -> resolveSampleArgs(meta, key) }.unique()
+        if (values.size() != 1) {
+            error("Please check input samplesheet -> Multiple runs of a sample must have the same ${key} value: ${metas[0].id}")
+        }
+        sample_args[key] = values[0]
+    }
+
+    // An empty value is dropped rather than kept as an empty value, so samples
+    // without it keep the same meta (and cached tasks) as before the column existed.
+    def clean_meta = metas[0].findAll { key, _value -> !(key in ['with_umi', 'trim_args', 'star_args']) }
+    sample_args.each { key, value ->
+        if (value) {
+            clean_meta[key] = value
+        }
+    }
     return [ clean_meta, fastqs ]
+}
+
+// Per-sample extra tool arguments from a samplesheet column (trim_args, star_args); null when not set
+def resolveSampleArgs(meta, key) {
+    def value = meta[key]
+    if (value instanceof List) {
+        value = value ? value[0] : null
+    }
+    value = value?.toString()?.trim()
+    return value ?: null
 }
 
 def resolveSampleUmi(meta, default_with_umi) {
