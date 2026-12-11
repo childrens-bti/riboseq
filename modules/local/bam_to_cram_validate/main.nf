@@ -8,7 +8,7 @@ process BAM_TO_CRAM {
 
     input:
     tuple val(meta), path(bam)
-    path fasta
+    tuple path(fasta), path(fai)
 
     output:
     tuple val(meta), path("${prefix}.cram"), path("${prefix}.cram.crai"), emit: cram
@@ -21,7 +21,16 @@ process BAM_TO_CRAM {
     prefix = task.ext.prefix ?: "${meta.id}.sorted"
     """
     samtools quickcheck -v ${bam}
-    samtools faidx ${fasta}
+    # Every @SQ in the BAM must be in the reference with the same length, or the CRAM
+    # cannot be written or read back (e.g. a --transcript_fasta whose transcripts differ
+    # from the GTF STAR aligned to).
+    samtools view -H ${bam} | awk -F'\\t' '\$1 == "@SQ" { for (i = 2; i <= NF; i++) { if (\$i ~ /^SN:/) sn = substr(\$i, 4); if (\$i ~ /^LN:/) len = substr(\$i, 4) } print sn "\\t" len }' | sort > ${prefix}.bam.sq
+    cut -f1,2 ${fai} | sort > ${prefix}.ref.sq
+    if [ -n "\$(comm -23 ${prefix}.bam.sq ${prefix}.ref.sq | head -1)" ]; then
+        echo "ERROR: ${bam} has sequences missing from ${fasta}, or with different lengths:" >&2
+        comm -23 ${prefix}.bam.sq ${prefix}.ref.sq | head -5 >&2
+        exit 1
+    fi
     samtools view --no-PG -C -T ${fasta} --threads ${task.cpus - 1} -o ${prefix}.cram ${bam}
     samtools index -@ ${task.cpus - 1} ${prefix}.cram ${prefix}.cram.crai
     samtools quickcheck -v ${prefix}.cram

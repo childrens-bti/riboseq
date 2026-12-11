@@ -71,7 +71,7 @@ inputs:
     sbg:category: Input/output options
     sbg:icon: fas fa-folder-open
     type: string
-    doc: Name passed to Nextflow as --outdir. Exported files are prefixed with it (CAVATICA task creation appends the task ID); set it to the CAVATICA project name.
+    doc: Name passed to Nextflow as --outdir. Exported files are prefixed with it. Set it to `<project name>_<task ID>`; the cavatica_api_wrappers task script adds the task ID for you, the CAVATICA UI does not.
   - id: flat_export
     inputBinding:
       prefix: --flat_export

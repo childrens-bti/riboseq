@@ -12,6 +12,7 @@ process PUBLISH_CRAM_REFERENCE {
     output:
     path "${prefix}.fasta", emit: fasta
     path "${prefix}.fasta.fai", emit: fai
+    tuple path("${prefix}.fasta"), path("${prefix}.fasta.fai"), emit: fasta_fai
     path "${prefix}.reference.sha256", emit: checksum
     tuple val("${task.process}"), val('samtools'), eval('samtools version | sed "1!d;s/.* //"'), emit: versions_samtools, topic: versions
 

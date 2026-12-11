@@ -359,8 +359,9 @@ workflow RIBOSEQ {
         ch_cram_transcript_fasta = ch_transcript_fasta
         PUBLISH_CRAM_REFERENCE_GENOME(ch_cram_genome_fasta)
         PUBLISH_CRAM_REFERENCE_TRANSCRIPTOME(ch_cram_transcript_fasta)
-        BAM_TO_CRAM_GENOME(ch_genome_bam, ch_cram_genome_fasta)
-        BAM_TO_CRAM_TRANSCRIPTOME(ch_transcriptome_bam_for_cram, ch_cram_transcript_fasta)
+        // The published reference and its index, made once, so each task need not re-index it
+        BAM_TO_CRAM_GENOME(ch_genome_bam, PUBLISH_CRAM_REFERENCE_GENOME.out.fasta_fai.first())
+        BAM_TO_CRAM_TRANSCRIPTOME(ch_transcriptome_bam_for_cram, PUBLISH_CRAM_REFERENCE_TRANSCRIPTOME.out.fasta_fai.first())
     }
 
     //
@@ -501,8 +502,8 @@ workflow RIBOSEQ {
         if (params.alignment_output_format == 'cram') {
             ch_cram_hybrid_transcript_fasta = EXTENDED_ORF_SECOND_PASS_ALIGN.out.transcript_fasta
             PUBLISH_CRAM_REFERENCE_HYBRID_TRANSCRIPTOME(ch_cram_hybrid_transcript_fasta)
-            BAM_TO_CRAM_HYBRID_GENOME(ch_hybrid_genome_bam_for_cram, ch_cram_genome_fasta)
-            BAM_TO_CRAM_HYBRID_TRANSCRIPTOME(ch_hybrid_transcriptome_bam_for_cram, ch_cram_hybrid_transcript_fasta)
+            BAM_TO_CRAM_HYBRID_GENOME(ch_hybrid_genome_bam_for_cram, PUBLISH_CRAM_REFERENCE_GENOME.out.fasta_fai.first())
+            BAM_TO_CRAM_HYBRID_TRANSCRIPTOME(ch_hybrid_transcriptome_bam_for_cram, PUBLISH_CRAM_REFERENCE_HYBRID_TRANSCRIPTOME.out.fasta_fai.first())
         }
     }
 
@@ -575,11 +576,17 @@ workflow RIBOSEQ {
             ch_full_hybrid_gtf.map { gtf   -> [ [id: 'reference'], gtf   ] },
             !params.skip_orf_collapse
         )
+        // Validated Ribo-seq sample IDs, not the raw sample sheet (which may be tsv/json/yaml)
+        def riboseq_sample_ids = samplesheet_rows
+            .findAll { meta, _fastq_1, _fastq_2 -> meta.sample_type == 'riboseq' }
+            .collect { meta, _fastq_1, _fastq_2 -> meta.id }
+            .unique()
+            .sort()
         ORF_CONSENSUS_SUMMARY(
             ORFTABLE_FASTA_GTF_BUILDORFCATALOGUE.out.consensus_tsv
                 .join(ORFTABLE_FASTA_GTF_BUILDORFCATALOGUE.out.consensus_orf_to_gene_tsv),
             ch_gtf,
-            ch_samplesheet
+            riboseq_sample_ids
         )
         ch_multiqc_files = ch_multiqc_files.mix(ORFTABLE_FASTA_GTF_BUILDORFCATALOGUE.out.multiqc.collect{ tup -> tup[1] }.ifEmpty([]))
     }

@@ -19,7 +19,7 @@ nextflow_process {
                     file("${projectDir}/modules/local/orf_consensus_summary/tests/mapping.tsv", checkIfExists: true),
                 ]
                 input[1] = file("${projectDir}/modules/local/orf_consensus_summary/tests/annotation.gtf", checkIfExists: true)
-                input[2] = file("${projectDir}/modules/local/orf_consensus_summary/tests/samplesheet.csv", checkIfExists: true)
+                input[2] = ['R1', 'R2', 'R3']
                 """
             }
         }
@@ -62,7 +62,7 @@ nextflow_process {
                     file("${projectDir}/modules/local/orf_consensus_summary/tests/mapping.tsv", checkIfExists: true),
                 ]
                 input[1] = file("${projectDir}/modules/local/orf_consensus_summary/tests/annotation.gtf", checkIfExists: true)
-                input[2] = file("${projectDir}/modules/local/orf_consensus_summary/tests/samplesheet.csv", checkIfExists: true)
+                input[2] = ['R1', 'R2', 'R3']
                 """
             }
         }

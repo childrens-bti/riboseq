@@ -28,10 +28,9 @@ input:
         type: file
         description: Full reference GTF used by the pipeline
         pattern: "*.gtf"
-  - - samplesheet:
-        type: file
-        description: Validated pipeline samplesheet
-        pattern: "*.csv"
+  - samples:
+      type: list
+      description: Ribo-seq sample IDs, as validated by the pipeline
 output:
   cohort:
     - - meta:

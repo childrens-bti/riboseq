@@ -17,6 +17,10 @@ declare -a indices=()
 declare -a crams=()
 declare -a references=()
 declare -a generated=()
+# Resolved paths already listed in the manifest, so two rows cannot write the same
+# CRAM (the second would replace the first, and both BAMs would then be deleted).
+declare -A seen_bams=()
+declare -A seen_crams=()
 
 cleanup_on_error() {
     status=$?
@@ -39,6 +43,12 @@ while IFS=$'\t' read -r bam bam_index cram reference; do
     [[ -f "$bam_index" ]] || { echo "Missing BAM index: $bam_index" >&2; exit 1; }
     [[ -f "$reference" ]] || { echo "Missing reference FASTA: $reference" >&2; exit 1; }
     [[ ! -e "$cram" && ! -e "$cram.crai" ]] || { echo "Refusing to overwrite CRAM: $cram" >&2; exit 1; }
+    bam_key=$(realpath -m -- "$bam")
+    cram_key=$(realpath -m -- "$cram")
+    [[ -z "${seen_crams[$cram_key]:-}" ]] || { echo "Duplicate CRAM in manifest: $cram" >&2; exit 2; }
+    [[ -z "${seen_bams[$bam_key]:-}" ]] || { echo "Duplicate BAM in manifest: $bam" >&2; exit 2; }
+    seen_crams[$cram_key]=1
+    seen_bams[$bam_key]=1
     bams+=("$bam")
     indices+=("$bam_index")
     crams+=("$cram")

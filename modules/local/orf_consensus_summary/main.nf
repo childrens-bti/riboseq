@@ -10,7 +10,7 @@ process ORF_CONSENSUS_SUMMARY {
     input:
     tuple val(meta), path(consensus_tsv), path(orf_to_gene_tsv)
     path gtf
-    path samplesheet
+    val samples
 
     output:
     tuple val(meta), path("cohort_orfs.tsv")   , emit: cohort
@@ -22,20 +22,18 @@ process ORF_CONSENSUS_SUMMARY {
         --consensus ${consensus_tsv} \
         --mapping ${orf_to_gene_tsv} \
         --gtf ${gtf} \
-        --samplesheet ${samplesheet}
+        --samples ${samples.join(',')}
     """
 
     stub:
     """
     python - <<'PY'
-import csv
 from pathlib import Path
 
 Path('cohort_orfs.tsv').write_text('orf_id\\n')
-with open('${samplesheet}', newline='') as handle:
-    samples = {row['sample'] for row in csv.DictReader(handle) if row['type'] == 'riboseq'}
-for sample in samples:
-    Path(f'sample_{sample}_orfs.tsv').write_text('orf_id\\n')
+for sample in '${samples.join(',')}'.split(','):
+    if sample:
+        Path(f'sample_{sample}_orfs.tsv').write_text('orf_id\\n')
 PY
     """
 }

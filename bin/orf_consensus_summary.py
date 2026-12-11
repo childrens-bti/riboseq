@@ -85,17 +85,12 @@ def annotation_names(gtf_path, gene_ids, transcript_ids):
     return gene_names, transcript_names
 
 
-def riboseq_samples(samplesheet):
-    with open(samplesheet, newline="") as handle:
-        reader = csv.DictReader(handle)
-        missing = {"sample", "type"} - set(reader.fieldnames or ())
-        if missing:
-            raise ValueError(f"{samplesheet}: missing columns: {', '.join(sorted(missing))}")
-        rows = list(reader)
-    samples = sorted({row["sample"] for row in rows if row["type"] == "riboseq"})
+def riboseq_samples(samples):
+    """Ribo-seq sample IDs, comma-separated, as validated by the pipeline."""
+    samples = sorted({sample for sample in samples.split(",") if sample})
     for sample in samples:
-        if not sample or "/" in sample or "\\" in sample or sample in (".", ".."):
-            raise ValueError(f"{samplesheet}: unsafe sample ID: {sample!r}")
+        if "/" in sample or "\\" in sample or sample in (".", ".."):
+            raise ValueError(f"unsafe sample ID: {sample!r}")
     return samples
 
 
@@ -106,7 +101,7 @@ def write_tsv(path, rows):
         writer.writerows(rows)
 
 
-def export(consensus_path, mapping_path, gtf_path, samplesheet_path, outdir):
+def export(consensus_path, mapping_path, gtf_path, sample_ids, outdir):
     required = {
         "orf_id", "gene_id", "transcript_id", "orf_class", "aa_length", "is_smorf",
         "chrom", "start", "end", "strand", "n_samples", "samples",
@@ -114,7 +109,7 @@ def export(consensus_path, mapping_path, gtf_path, samplesheet_path, outdir):
     required.update(f"called_by_{caller}" for caller in CALLERS)
     consensus = read_tsv(consensus_path, required)
     mappings = read_tsv(mapping_path, ("orf_id", "gene_id", "transcript_id"))
-    samples = riboseq_samples(samplesheet_path)
+    samples = riboseq_samples(sample_ids)
 
     if len({row["orf_id"] for row in consensus}) != len(consensus):
         raise ValueError(f"{consensus_path}: duplicate orf_id")
@@ -139,7 +134,11 @@ def export(consensus_path, mapping_path, gtf_path, samplesheet_path, outdir):
         orf_id = row["orf_id"]
         genes = host_genes[orf_id]
         transcripts = host_transcripts[orf_id]
-        if row["gene_id"] not in genes or row["transcript_id"] not in transcripts:
+        # An ORF can have no host gene or transcript (e.g. intergenic): empty IDs are
+        # allowed, and only non-empty ones must appear in the mapping.
+        if (row["gene_id"] and row["gene_id"] not in genes) or (
+            row["transcript_id"] and row["transcript_id"] not in transcripts
+        ):
             raise ValueError(f"{mapping_path}: representative mapping missing for {orf_id}")
         flags = {caller: row[f"called_by_{caller}"] for caller in CALLERS}
         if set(flags.values()) - {"0", "1"}:
@@ -183,10 +182,10 @@ def main():
     parser.add_argument("--consensus", required=True, type=Path)
     parser.add_argument("--mapping", required=True, type=Path)
     parser.add_argument("--gtf", required=True, type=Path)
-    parser.add_argument("--samplesheet", required=True, type=Path)
+    parser.add_argument("--samples", required=True, help="Comma-separated Ribo-seq sample IDs")
     parser.add_argument("--outdir", default=Path("."), type=Path)
     args = parser.parse_args()
-    export(args.consensus, args.mapping, args.gtf, args.samplesheet, args.outdir)
+    export(args.consensus, args.mapping, args.gtf, args.samples, args.outdir)
 
 
 if __name__ == "__main__":

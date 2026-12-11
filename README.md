@@ -24,7 +24,7 @@
 This is the childrens-bti fork of nf-core/riboseq, released as `2.0.0-cnh.1` (based on nf-core/riboseq 2.0.0). Fork-specific behavior:
 
 - **CRAM output:** genome and transcriptome alignments are saved as CRAM, with the references needed to read them (`genome/cram_reference/`).
-- **Flat export:** with `--flat_export` (on in the CAVATICA app), a successful run links the files analysis uses into `<outdir>/export/`, flat, each named `<outdir name>_<file>`, and CAVATICA publishes only that folder. Set `output_basename` (`--outdir`) to the CAVATICA project name; task creation appends the task ID. See [docs/output_policy.md](docs/output_policy.md).
+- **Flat export:** with `--flat_export` (on in the CAVATICA app), a successful run links the files analysis uses into `<outdir>/export/`, flat, each named `<outdir name>_<file>`, and CAVATICA publishes only that folder. Set `output_basename` (`--outdir`) to the CAVATICA project name. `create_task_from_wf_cwl.py` (cavatica_api_wrappers) appends the task ID; for a task created in the CAVATICA UI, add it yourself. See [docs/output_policy.md](docs/output_policy.md).
 - **Less saved by default:** `save_align_intermeds = false`, and RiboCode's reference-derived `annotation/` is not published.
 
 ### Releasing

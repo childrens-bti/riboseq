@@ -255,7 +255,7 @@ def exportFlat(outdir) {
         // JSON (pipeline_info/, not exported) records which FASTA was used. CRAMs also carry each sequence's MD5 (M5 tag),
         // so the standard reference decodes them.
         ['genome/cram_reference/genome.reference.sha256',       'cram_reference_'],
-        // The transcriptome FASTA is built from the run's GTF, so it is exported in full.
+        // The transcriptome FASTA is built for this run (from the GTF, or --transcript_fasta), so it is exported in full.
         ['genome/cram_reference/transcriptome.*',               'cram_reference_'],
         ['multiqc/*/multiqc_report.html',                       ''],
         ['coverage/*.bigWig',                                   ''],
@@ -274,9 +274,17 @@ def exportFlat(outdir) {
     def sources = [:]
     counts.each { c, found -> if (c != root) { sources.putAll(found) } }
     sources.putAll(counts[root])
+    report << "files used from outside the export root: ${sources.keySet().count { rel -> !counts[root].containsKey(rel) }}"
     def files  = sources.keySet().collect { s -> fs.getPath(s) }
     def export = root.resolve('export')
     java.nio.file.Files.createDirectories(export)
+    // Empty export/ first: a rerun into the same outdir (e.g. -resume) would otherwise
+    // fail on existing names and keep files this run did not produce. Its files are
+    // hard links or copies of published files, so the originals are kept.
+    java.nio.file.Files.list(export).withCloseable { stream ->
+        stream.filter { p -> java.nio.file.Files.isRegularFile(p) }.forEach { p -> java.nio.file.Files.delete(p) }
+    }
+    def failed = []
     def seen = [:]
     def done = [] as Set
     rules.each { rule ->
@@ -296,30 +304,46 @@ def exportFlat(outdir) {
             seen[name] = rel
             def src = sources[rel.toString()]
             def dst = export.resolve(name)
-            // Hard links only work within one local file system; anything else
-            // (e.g. CAVATICA's publish storage) goes through Nextflow's own copy.
-            def local = java.nio.file.FileSystems.getDefault()
-            def linked = false
-            if (src.fileSystem == local && dst.fileSystem == local) {
-                try {
-                    java.nio.file.Files.createLink(dst, src)
-                    linked = true
-                } catch (UnsupportedOperationException | java.io.IOException | SecurityException _e) {
-                    linked = false
+            // One failed file is reported and the rest are still exported.
+            try {
+                // Hard links only work within one local file system; anything else
+                // (e.g. CAVATICA's publish storage) goes through Nextflow's own copy.
+                def local = java.nio.file.FileSystems.getDefault()
+                def linked = false
+                if (src.fileSystem == local && dst.fileSystem == local) {
+                    try {
+                        java.nio.file.Files.createLink(dst, src)
+                        linked = true
+                    } catch (UnsupportedOperationException | java.io.IOException | SecurityException _e) {
+                        linked = false
+                    }
                 }
-            }
-            if (!linked) {
-                nextflow.file.FileHelper.copyPath(src, dst)
+                if (!linked) {
+                    nextflow.file.FileHelper.copyPath(src, dst)
+                }
+            } catch (Exception e) {
+                failed << name
+                log.error "Export of ${rel} as ${name} failed: ${e}"
             }
         }
     }
     if (seen.isEmpty()) {
         log.warn "Export found no files to export under ${root}"
     }
-    report << "exported ${seen.size()} files to ${export.toUri()}"
+    def exported = seen.size() - failed.size()
+    report << "exported ${exported} files to ${export.toUri()}"
+    if (failed) {
+        report << "failed to export ${failed.size()} files: ${failed.join(', ')}"
+        log.error "Export incomplete: ${failed.size()} of ${seen.size()} files failed; see the errors above"
+    }
     // Written into the export folder itself, so it is collected with the results and
     // shows where the export looked without needing the Nextflow log.
-    log.info "Exported ${seen.size()} files to ${export}\n${report.join('\n')}"
+    try {
+        java.nio.file.Files.write(export.resolve("${prefix}_export_report.txt"), (report.join('\n') + '\n').getBytes('UTF-8'))
+    } catch (Exception e) {
+        log.error "Could not write the export report: ${e}"
+    }
+    log.info "Exported ${exported} files to ${export}\n${report.join('\n')}"
 }
 
 //

@@ -6,7 +6,7 @@ This document defines what this fork of nf-core/riboseq publishes on CAVATICA, a
 
 ## Only exported files are published
 
-The pipeline keeps nf-core's `results/` layout inside the task, so upstream updates still merge cleanly. When a run succeeds, its completion handler (`exportFlat` in `subworkflows/local/utils_nfcore_riboseq_pipeline/main.nf`) links the files analysis uses into `<outdir>/export/`, flat (no folders), as hard links (or copies where linking isn't possible). This runs only with `--flat_export`, which the CAVATICA app turns on; local runs and tests keep only nf-core's layout. CAVATICA publishes only that folder (the `riboseq_results` output in `sb_nextflow_schema.yaml`); everything else stays inside the task and is not saved to the project. Re-run the pipeline if it is needed.
+The pipeline keeps nf-core's `results/` layout inside the task, so upstream updates still merge cleanly. When a run succeeds, its completion handler (`exportFlat` in `subworkflows/local/utils_nfcore_riboseq_pipeline/main.nf`) links the files analysis uses into `<outdir>/export/`, flat (no folders), as hard links (or copies where linking isn't possible). A rerun into the same outdir first empties `export/`, so it holds only that run's files. This runs only with `--flat_export`, which the CAVATICA app turns on; local runs and tests keep only nf-core's layout. CAVATICA publishes only that folder (the `riboseq_results` output in `sb_nextflow_schema.yaml`); everything else stays inside the task and is not saved to the project. Re-run the pipeline if it is needed.
 
 - A failed run exports nothing.
 - An export rule that matches nothing is skipped, because some outputs exist only for some runs (for example, translational efficiency needs contrasts).
@@ -15,7 +15,7 @@ The pipeline keeps nf-core's `results/` layout inside the task, so upstream upda
 
 ## Naming
 
-Each run is one task for the whole cohort. Set `output_basename` (`--outdir`) to the CAVATICA project name; CAVATICA task creation appends the task ID. Every exported file is named:
+Each run is one task for the whole cohort. Set `output_basename` (`--outdir`) to the CAVATICA project name. `create_task_from_wf_cwl.py` (cavatica_api_wrappers) appends the task ID; CAVATICA itself does not, so for a task created in the UI, add it yourself. Every exported file is named:
 
 ```text
 <output_basename>_<CAVATICA_TASK_ID>_<tag><file name>
@@ -26,22 +26,23 @@ Each run is one task for the whole cohort. Set `output_basename` (`--outdir`) to
 
 ## Exported files
 
-| Source in `outdir`                                        | Exported as (after the prefix)                                  | Why                                                                                      |
-| --------------------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `alignment/star/sorted/*.sorted.cram` (+ `.crai`)         | `<sample>.{genome,transcriptome}.sorted.cram`                   | Genome and transcriptome alignments                                                      |
-| `genome/cram_reference/genome.reference.sha256`           | `cram_reference_genome.reference.sha256`                        | Checksum of the genome FASTA the CRAMs were made with (the FASTA itself is not exported) |
-| `genome/cram_reference/transcriptome.*`                   | `cram_reference_transcriptome.*`                                | Transcriptome FASTA, built from the run's GTF, needed to read the transcriptome CRAMs    |
-| `multiqc/<aligner>/multiqc_report.html`                   | `multiqc_report.html`                                           | QC report (self-contained HTML)                                                          |
-| `coverage/*.bigWig`                                       | `<sample>.{forward,reverse,unstranded}.bigWig`                  | Tracks for IGV or the UCSC genome browser                                                |
-| `psites/ribowaltz/ribowaltz_qc/*`                         | `<sample>.ribowaltz.*`                                          | P-site QC plots and summary tables                                                       |
-| `quantification/salmon/salmon.merged.*`                   | `salmon.merged.*`                                               | Gene and transcript counts, TPM and lengths, plus the SummarizedExperiment RDS files     |
-| `quantification/inframe_psite/gene_counts.tsv`            | `inframe_psite_gene_counts.tsv`                                 | In-frame P-site gene counts                                                              |
-| `quantification/orf_level/orf_psite_counts.tsv`           | `orf_psite_counts.tsv`                                          | ORF count matrix                                                                         |
-| `orf_predictions/catalogue/**`                            | `cohort.catalogue.*`, `cohort_orfs.tsv`, `<sample>_orfs.tsv`, … | ORF catalogue, consensus and summary tables                                              |
-| `orf_predictions/ribotish_all/allsamples_*`               | `ribotish_allsamples_*`                                         | Joint Ribo-TISH predictions                                                              |
-| `translational_efficiency/<method>/*.{tsv,rds}`           | `te_<method>_…`                                                 | Gene-level TE results with gene symbols                                                  |
-| `translational_efficiency/orf_level/**`                   | `te_orf_…`                                                      | ORF-level TE results and combined counts                                                 |
-| `transcript_assembly/stringtie/stringtie_merge*.gtf`      | `stringtie_merge*.gtf`                                          | Merged transcript models that the ORF catalogue refers to                                |
+| Source in `outdir`                                   | Exported as (after the prefix)                                  | Why                                                                                                                                          |
+| ---------------------------------------------------- | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `alignment/star/sorted/*.sorted.cram` (+ `.crai`)    | `<sample>.{genome,transcriptome}.sorted.cram`                   | Genome and transcriptome alignments; for samples run with UMIs these hold the UMI-deduplicated reads                                         |
+| `genome/cram_reference/genome.reference.sha256`      | `cram_reference_genome.reference.sha256`                        | Checksum of the genome FASTA the CRAMs were made with (the FASTA itself is not exported)                                                     |
+| `genome/cram_reference/transcriptome.*`              | `cram_reference_transcriptome.*`                                | Transcriptome FASTA the transcriptome CRAMs were made with (built from the run's GTF, or `--transcript_fasta` if given), needed to read them |
+| `multiqc/<aligner>/multiqc_report.html`              | `multiqc_report.html`                                           | QC report (self-contained HTML)                                                                                                              |
+| (written by the export)                              | `export_report.txt`                                             | Folders the export searched, their file counts, the one it used, and any failed files                                                        |
+| `coverage/*.bigWig`                                  | `<sample>.{forward,reverse,unstranded}.bigWig`                  | Tracks for IGV or the UCSC genome browser                                                                                                    |
+| `psites/ribowaltz/ribowaltz_qc/*`                    | `<sample>.ribowaltz.*`                                          | P-site QC plots and summary tables                                                                                                           |
+| `quantification/salmon/salmon.merged.*`              | `salmon.merged.*`                                               | Gene and transcript counts, TPM and lengths, plus the SummarizedExperiment RDS files                                                         |
+| `quantification/inframe_psite/gene_counts.tsv`       | `inframe_psite_gene_counts.tsv`                                 | In-frame P-site gene counts                                                                                                                  |
+| `quantification/orf_level/orf_psite_counts.tsv`      | `orf_psite_counts.tsv`                                          | ORF count matrix                                                                                                                             |
+| `orf_predictions/catalogue/**`                       | `cohort.catalogue.*`, `cohort_orfs.tsv`, `<sample>_orfs.tsv`, … | ORF catalogue, consensus and summary tables                                                                                                  |
+| `orf_predictions/ribotish_all/allsamples_*`          | `ribotish_allsamples_*`                                         | Joint Ribo-TISH predictions                                                                                                                  |
+| `translational_efficiency/<method>/*.{tsv,rds}`      | `te_<method>_…`                                                 | Gene-level TE results with gene symbols                                                                                                      |
+| `translational_efficiency/orf_level/**`              | `te_orf_…`                                                      | ORF-level TE results and combined counts                                                                                                     |
+| `transcript_assembly/stringtie/stringtie_merge*.gtf` | `stringtie_merge*.gtf`                                          | Merged transcript models that the ORF catalogue refers to                                                                                    |
 
 RDS files are exported only for genuine R objects (SummarizedExperiment, DESeqDataSet, Anota2seq, DOTSeq). Each has TSV tables beside it for readers who don't use R.
 
@@ -50,7 +51,7 @@ RDS files are exported only for genuine R objects (SummarizedExperiment, DESeqDa
 All saved alignments are CRAM (`alignment_output_format = 'cram'`). BAMs exist only temporarily inside a run.
 
 - Genome and transcriptome alignments are both saved as CRAM, so P-site and quantification steps can be re-run without realigning.
-- A CRAM can only be read with the reference it was made with. The transcriptome FASTA is built from the run's GTF, so it is exported with every run. The genome FASTA is the standard reference given as `--fasta`: only its checksum is exported, and the run's params JSON in `pipeline_info/` (not exported) records which FASTA was used.
+- A CRAM can only be read with the reference it was made with. The transcriptome FASTA is built from the run's GTF (or is `--transcript_fasta` if given), so it is exported with every run. The genome FASTA is the standard reference given as `--fasta`: only its checksum is exported, and the run's params JSON in `pipeline_info/` (not exported) records which FASTA was used.
 
 ## Not saved
 
