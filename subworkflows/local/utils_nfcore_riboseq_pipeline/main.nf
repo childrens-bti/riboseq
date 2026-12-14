@@ -270,11 +270,10 @@ def exportFlat(outdir) {
         ['translational_efficiency/*/*.{tsv,rds}',              'te_'],
         ['transcript_assembly/stringtie/stringtie_merge*.gtf',  ''],
     ]
-    // relative path -> source file; files under the export root win over other copies
-    def sources = [:]
-    counts.each { c, found -> if (c != root) { sources.putAll(found) } }
-    sources.putAll(counts[root])
-    report << "files used from outside the export root: ${sources.keySet().count { rel -> !counts[root].containsKey(rel) }}"
+    // relative path -> source file. Only files under the export root are used: every
+    // process publishes under the same outdir, so the root holds all of this run's
+    // files, and other candidates could only add files left by earlier runs.
+    def sources = counts[root]
     def files  = sources.keySet().collect { s -> fs.getPath(s) }
     def export = root.resolve('export')
     java.nio.file.Files.createDirectories(export)
@@ -336,13 +335,8 @@ def exportFlat(outdir) {
         report << "failed to export ${failed.size()} files: ${failed.join(', ')}"
         log.error "Export incomplete: ${failed.size()} of ${seen.size()} files failed; see the errors above"
     }
-    // Written into the export folder itself, so it is collected with the results and
-    // shows where the export looked without needing the Nextflow log.
-    try {
-        java.nio.file.Files.write(export.resolve("${prefix}_export_report.txt"), (report.join('\n') + '\n').getBytes('UTF-8'))
-    } catch (Exception e) {
-        log.error "Could not write the export report: ${e}"
-    }
+    // The report goes to the Nextflow log only: a report file written into export/ is
+    // not collected on CAVATICA (tried as a direct write and as a copy).
     log.info "Exported ${exported} files to ${export}\n${report.join('\n')}"
 }
 
