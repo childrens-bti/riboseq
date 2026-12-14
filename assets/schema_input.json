@@ -52,6 +52,16 @@
                 "errorMessage": "Trim length must be a positive integer of at least 15",
                 "meta": ["trim_length"]
             },
+            "trim_args": {
+                "type": "string",
+                "errorMessage": "trim_args must be extra Trim Galore! arguments for this sample, e.g. --adapter 'A{10}' --stringency 10 --poly_a",
+                "meta": ["trim_args"]
+            },
+            "star_args": {
+                "type": "string",
+                "errorMessage": "star_args must be extra STAR alignment arguments for this sample, e.g. --seedSearchStartLmax 15 --winAnchorMultimapNmax 100",
+                "meta": ["star_args"]
+            },
             "pair": {
                 "anyOf": [{ "type": "string" }, { "type": "integer" }],
                 "meta": ["pair"]
